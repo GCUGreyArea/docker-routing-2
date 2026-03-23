@@ -1,0 +1,148 @@
+services:
+  router:
+    build:
+      context: .
+      dockerfile: router/Dockerfile
+    container_name: router
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    sysctls:
+      net.ipv4.ip_forward: "1"
+      net.ipv4.conf.all.rp_filter: "0"
+      net.ipv4.conf.default.rp_filter: "0"
+    environment:
+      ANP_LOCAL_CIDR: 10.1.1.1/24
+      ANP_SUBNET: 10.1.1.0/24
+      RELAY_BIND_IP: 172.31.255.1
+      RELAY_PEER_IP: 172.31.255.2
+      RELAY_PORT: "7000"
+      DEFAULT_ROUTING_CONFIG: /usr/local/etc/routing.json
+      WEB_ROUTER_IP: 10.4.1.4
+      WEB_GATEWAY_IP: 10.4.1.254
+      AUTH_ROUTER_IP: 10.2.1.2
+      CMD_ROUTER_IP: 10.3.1.3
+      WEB_SUBNET: 10.4.1.0/24
+      AUTH_SUBNET: 10.2.1.0/24
+      CMD_SUBNET: 10.3.1.0/24
+    networks:
+      anp-transport:
+        ipv4_address: 172.31.255.1
+      web-net:
+        ipv4_address: 10.4.1.4
+      auth-net:
+        ipv4_address: 10.2.1.2
+      cmd-net:
+        ipv4_address: 10.3.1.3
+
+  device:
+    build:
+      context: .
+      dockerfile: device/Dockerfile
+    container_name: device
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    depends_on:
+      - router
+    environment:
+      DEVICE_LOCAL_CIDR: 10.1.1.2/24
+      DEVICE_GATEWAY_IP: 10.1.1.1
+      RELAY_BIND_IP: 172.31.255.2
+      RELAY_PEER_IP: 172.31.255.1
+      RELAY_PORT: "7000"
+    networks:
+      anp-transport:
+        ipv4_address: 172.31.255.2
+
+  web-service:
+    build:
+      context: ./web-service
+    container_name: web-service
+    cap_add:
+      - NET_ADMIN
+    depends_on:
+      - router
+    environment:
+      SERVICE_NAME: web-service
+      SERVICE_PORTS: 80 8000 8080
+      SERVICE_BODY: web-net=10.4.1.1
+      ROUTER_IP: 10.4.1.4
+      ROUTE_SUBNETS: 10.2.1.0/24 10.3.1.0/24
+    ports:
+      - "8080:8080"
+    networks:
+      web-net:
+        ipv4_address: 10.4.1.1
+
+  auth-service:
+    build:
+      context: ./node
+    container_name: auth-service
+    cap_add:
+      - NET_ADMIN
+    depends_on:
+      - router
+    environment:
+      SERVICE_NAME: auth-service
+      SERVICE_PORT: "4001"
+      ROUTER_IP: 10.2.1.2
+      ROUTE_SUBNETS: 10.3.1.0/24 10.4.1.0/24
+    networks:
+      auth-net:
+        ipv4_address: 10.2.1.1
+
+  cmd-service:
+    build:
+      context: ./node
+    container_name: cmd-service
+    cap_add:
+      - NET_ADMIN
+    depends_on:
+      - router
+    environment:
+      SERVICE_NAME: cmd-service
+      SERVICE_PORT: "5011"
+      ROUTER_IP: 10.3.1.3
+      ROUTE_SUBNETS: 10.2.1.0/24 10.4.1.0/24
+    networks:
+      cmd-net:
+        ipv4_address: 10.3.1.1
+
+networks:
+  anp-transport:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.255.0/24
+          gateway: 172.31.255.254
+
+  web-net:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-web-net
+    ipam:
+      config:
+        - subnet: 10.4.1.0/24
+          gateway: 10.4.1.254
+
+  auth-net:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-auth-net
+    ipam:
+      config:
+        - subnet: 10.2.1.0/24
+          gateway: 10.2.1.254
+
+  cmd-net:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-cmd-net
+    ipam:
+      config:
+        - subnet: 10.3.1.0/24
+          gateway: 10.3.1.254
